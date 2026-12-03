@@ -1,0 +1,8 @@
+{
+  "k": 10,
+  "hybrid_weights": {
+    "Popularity Baseline": 0.2,
+    "Content-Based Baseline": 0.8,
+    "Collaborative Filtering Baseline (SVD)": 0.0
+  }
+}

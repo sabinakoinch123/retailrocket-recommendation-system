@@ -1,0 +1,16 @@
+Segment,Model,Users evaluated,Mean NDCG@10
+cold_start_0,Popularity Baseline,100,0.01292029674220179
+cold_start_0,Content-Based Baseline,100,0.01292029674220179
+cold_start_0,Collaborative Filtering Baseline (SVD),100,0.01292029674220179
+cold_start_0,Weighted Score Hybrid,100,0.01292029674220179
+cold_start_0,Learning-to-Rank Hybrid (LightGBM LambdaMART),100,0.002890648263178879
+low_history_1_2,Popularity Baseline,100,0.0
+low_history_1_2,Content-Based Baseline,100,0.0017723928678404775
+low_history_1_2,Collaborative Filtering Baseline (SVD),100,0.0
+low_history_1_2,Weighted Score Hybrid,100,0.003333333333333333
+low_history_1_2,Learning-to-Rank Hybrid (LightGBM LambdaMART),100,0.0
+warm_history_3_plus,Popularity Baseline,100,0.0
+warm_history_3_plus,Content-Based Baseline,100,0.0031546487678572877
+warm_history_3_plus,Collaborative Filtering Baseline (SVD),100,0.0
+warm_history_3_plus,Weighted Score Hybrid,100,0.006263307002311136
+warm_history_3_plus,Learning-to-Rank Hybrid (LightGBM LambdaMART),100,0.0

@@ -1,0 +1,6 @@
+Model,Long-Tail Share (%),Unique Long-Tail Items,Long-Tail Coverage (%),Avg Item Popularity (Train Clicks)
+Learning-to-Rank,33.724489795918366,390,0.1957192683110431,575.2321428571429
+Content-Based,31.39178418148375,509,0.2554387373597972,935.851011649295
+Collaborative Filtering,11.35,50,0.025092213886031164,916.208
+Weighted Hybrid,7.6,41,0.020575615386545554,982.8835
+Popularity,0.0,0,0.0,1367.1

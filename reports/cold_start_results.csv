@@ -1,0 +1,16 @@
+User group,Model,Users,Mean NDCG@K
+New user (0 train events),Popularity,150,0.0
+New user (0 train events),Content-Based,150,0.0
+New user (0 train events),Collaborative Filtering,150,0.0
+New user (0 train events),Weighted Hybrid,150,0.0
+New user (0 train events),Learning-to-Rank,150,0.0
+Low history (1-5),Popularity,150,0.002103099178571525
+Low history (1-5),Content-Based,150,0.0
+Low history (1-5),Collaborative Filtering,150,0.0
+Low history (1-5),Weighted Hybrid,150,0.0
+Low history (1-5),Learning-to-Rank,150,0.0
+Established (6+),Popularity,150,0.0019270988421192525
+Established (6+),Content-Based,150,0.0031285248401517096
+Established (6+),Collaborative Filtering,150,0.0008658334110222717
+Established (6+),Weighted Hybrid,150,0.0004890928139957337
+Established (6+),Learning-to-Rank,150,0.0005676207842774732

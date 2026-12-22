@@ -95,9 +95,13 @@ class ContentBasedRecommender:
             .apply(list)
             .to_dict()
         )
-        self.item_category = {int(item): int(category)
-        for item, category in (item_category or {}).items()
-         }
+        self.item_category = {
+            int(item): int(category)
+            for item, category in (item_category or {}).items()
+        }
+        self.cat_to_items = defaultdict(list)
+        for item_id, cat_id in self.item_category.items():
+            self.cat_to_items[cat_id].append(item_id)
 
         item_embeddings = item_embeddings or {}
         self.item_vectors = {}
@@ -107,97 +111,76 @@ class ContentBasedRecommender:
             if norm > 0:
                 self.item_vectors[int(item)] = vector / norm
 
-        self.embedding_size = (
-            len(next(iter(self.item_vectors.values())))
-            if self.item_vectors else 0
-        )
+        if self.item_vectors:
+            self.item_ids_arr = np.array(list(self.item_vectors.keys()), dtype=np.int64)
+            self.emb_matrix = np.vstack(
+                [self.item_vectors[i] for i in self.item_ids_arr]
+            ).astype(np.float32)
+            self.embedding_size = self.emb_matrix.shape[1]
+        else:
+            self.item_ids_arr = np.array([], dtype=np.int64)
+            self.emb_matrix = np.empty((0, 0), dtype=np.float32)
+            self.embedding_size = 0
         return self
 
-    
     def score_items(self, visitor_id):
         visitor_id = int(visitor_id)
-
         history = self.user_history.get(visitor_id, [])
-
         if not history:
-           return self.popularity_model.score_items(visitor_id)
+            return self.popularity_model.score_items(visitor_id)
 
-        # 1. Calculate semantic similarity using embeddings
         history_vectors = [
-           self.item_vectors[item]
-           for item in history
-           if item in self.item_vectors
+            self.item_vectors[item]
+            for item in history
+            if item in self.item_vectors
         ]
 
         semantic_scores = {}
+        if history_vectors and len(self.item_ids_arr) > 0:
+            user_vector = np.mean(history_vectors, axis=0).astype(np.float32)
+            norm = np.linalg.norm(user_vector)
+            if norm > 0:
+                user_vector /= norm
+                raw_dots = self.emb_matrix @ user_vector
+                lo, hi = float(raw_dots.min()), float(raw_dots.max())
+                scaled = (
+                    np.ones_like(raw_dots)
+                    if hi == lo
+                    else (raw_dots - lo) / (hi - lo)
+                )
+                semantic_scores = dict(zip(self.item_ids_arr.tolist(), scaled.tolist()))
 
-        if history_vectors:
-           user_vector = np.mean(history_vectors, axis=0)
-           norm = np.linalg.norm(user_vector)
-
-           if norm > 0:
-                user_vector = user_vector / norm
-
-                for item, item_vector in self.item_vectors.items():
-                    semantic_scores[item] = float(
-                        np.dot(user_vector, item_vector)
-                    )
-
-        # 2. Calculate category preferences from user history
         category_counts = defaultdict(float)
-
         for item in history:
             category = self.item_category.get(int(item))
-
             if category is not None:
                 category_counts[int(category)] += 1.0
 
         category_scores = {}
-
         if category_counts:
             max_count = max(category_counts.values())
+            for cat, cnt in category_counts.items():
+                val = cnt / max_count
+                for it in self.cat_to_items.get(cat, []):
+                    category_scores[it] = val
+            category_scores = normalize_scores(category_scores)
 
-            for item, category in self.item_category.items():
-                category = int(category)
-
-                if category in category_counts:
-                    category_scores[int(item)] = (
-                        category_counts[category] / max_count
-                    )
-
-        # 3. Normalize both scores
-        semantic_scores = normalize_scores(semantic_scores)
-        category_scores = normalize_scores(category_scores)
-
-        # 4. Combine semantic and category information
-        all_items = set(semantic_scores) | set(category_scores)
-
-        combined_scores = {}
-
-        for item in all_items:
-            semantic = semantic_scores.get(item, 0.0)
-            category = category_scores.get(item, 0.0)
-
-            if semantic_scores and category_scores:
-                combined_scores[item] = (
-                    0.8 * semantic + 0.2 * category
-                )
-            elif semantic_scores:
-                combined_scores[item] = semantic
-            elif category_scores:
-                combined_scores[item] = category
-
-        if not combined_scores:
-            return self.popularity_model.score_items(visitor_id)
-
-        return combined_scores
+        if semantic_scores and category_scores:
+            combined_scores = {it: 0.8 * s for it, s in semantic_scores.items()}
+            for it, c in category_scores.items():
+                combined_scores[it] = combined_scores.get(it, 0.0) + 0.2 * c
+            return combined_scores
+        return (
+            semantic_scores
+            or category_scores
+            or self.popularity_model.score_items(visitor_id)
+        )
 
     def recommend(self, visitor_id, k=10):
         seen = self.seen.get(int(visitor_id), set())
         scores = self.score_items(visitor_id)
         ranked = sorted(scores, key=scores.get, reverse=True)
         return [item for item in ranked if item not in seen][:k]
-
 
 class CollaborativeFilteringRecommender:
     """SVD-based collaborative filtering on the weighted visitor-item matrix."""
@@ -261,91 +244,70 @@ class CollaborativeFilteringRecommender:
 
 
 class HybridRecommender:
-    """Combine normalized scores from several recommenders."""
+    """History-aware Reciprocal Rank Fusion hybrid over base recommenders."""
 
-    
     def __init__(self, models, weights):
         self.models = models
-
-        # Keep only valid, positive weights for existing models
         valid_weights = {
             name: max(0.0, float(weights.get(name, 0.0)))
             for name in models
         }
-
         total = sum(valid_weights.values())
-
         if total > 0:
-            self.weights = {
-                name: weight / total
-                for name, weight in valid_weights.items()
-            }
+            self.weights = {name: w / total for name, w in valid_weights.items()}
         elif models:
-            self.weights = {
-                name: 1.0 / len(models)
-                for name in models
-            }
+            self.weights = {name: 1.0 / len(models) for name in models}
         else:
             self.weights = {}
 
-        # Store active models once
-        self.active_models = [
-            (name, model, self.weights[name])
-            for name, model in self.models.items()
-            if self.weights.get(name, 0.0) > 0
-        ]
-
-
     def fit(self, train_events, item_category=None):
         self.seen = train_events.groupby("visitorid")["itemid"].apply(set).to_dict()
+        self.user_history_len = (
+            train_events.groupby("visitorid")["itemid"].count().to_dict()
+        )
         return self
 
-    
+    def _get_dynamic_weights(self, history_len):
+        """Route weights by user activity tier based on empirical validation."""
+        if history_len == 0:
+            return {"Popularity": 1.0}
+        elif history_len == 1:
+            return {"Popularity": 0.85, "Content-Based": 0.15}
+        else:
+            return {
+                "Collaborative Filtering": 0.65,
+                "Popularity": 0.20,
+                "Content-Based": 0.15,
+            }
+
     def score_items(self, visitor_id):
+        visitor_id = int(visitor_id)
+        seen = getattr(self, "seen", {}).get(visitor_id, set())
+        history_len = getattr(self, "user_history_len", {}).get(visitor_id, 0)
+        tier_weights = self._get_dynamic_weights(history_len)
+
         combined = defaultdict(float)
-
-        for name, model, weight in self.active_models:
-
-             # Get scores from each active recommendation model
-            scores = model.score_items(int(visitor_id))
-
-            # Normalize scores
-            normalized = normalize_scores(scores)
-
-            # Combine weighted scores
-            for item, score in normalized.items():
-                 combined[int(item)] += weight * score
+        for name, weight in tier_weights.items():
+            if weight <= 0 or name not in self.models:
+                continue
+            top_recs = self.models[name].recommend(visitor_id, k=50)
+            rank = 0
+            for item in top_recs:
+                item = int(item)
+                if item not in seen:
+                    rank += 1
+                    combined[item] += weight * (1.0 / (rank + 0.5))
 
         return dict(combined)
 
-
-    
     def recommend(self, visitor_id, k=10):
         visitor_id = int(visitor_id)
+        history_len = getattr(self, "user_history_len", {}).get(visitor_id, 0)
+        if history_len == 0 and "Popularity" in self.models:
+            return self.models["Popularity"].recommend(visitor_id, k=k)
 
-        # Get products already interacted with
-        seen = self.seen.get(visitor_id, set())
-
-         # Calculate combined hybrid scores
         scores = self.score_items(visitor_id)
-
-        # Remove previously interacted products
-        eligible_scores = {
-            item: score
-            for item, score in scores.items()
-            if item not in seen
-        }
-
-        # Return only the top K products
-        top_items = heapq.nlargest(
-            k,
-            eligible_scores,
-            key=eligible_scores.get
-        )
-
-        return top_items
-
-
+        return heapq.nlargest(k, scores, key=scores.get)
 
 class LTRHybridRecommender:
     """LightGBM LambdaMART reranker using the base models' ranking scores."""

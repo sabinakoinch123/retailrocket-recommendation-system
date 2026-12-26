@@ -235,9 +235,8 @@ class CollaborativeFilteringRecommender:
             item: float(scores[index])
             for item, index in self.item_to_index.items()
         }
-
-    def recommend(self, visitor_id, k=10):
-        seen = self.seen.get(int(visitor_id), set())
+    def recommend(self, visitor_id, k=10, exclude_seen=False):
+        seen = self.seen.get(int(visitor_id), set()) if exclude_seen else set()
         scores = self.score_items(visitor_id)
         ranked = sorted(scores, key=scores.get, reverse=True)
         return [item for item in ranked if item not in seen][:k]
@@ -268,16 +267,20 @@ class HybridRecommender:
         return self
 
     def _get_dynamic_weights(self, history_len):
-        """Route weights by user activity tier based on empirical validation."""
+        """Route weights by user activity tier based on empirical sparsity."""
         if history_len == 0:
             return {"Popularity": 1.0}
-        elif history_len == 1:
-            return {"Popularity": 0.85, "Content-Based": 0.15}
+        elif history_len <= 5:
+            return {
+                "Content-Based": 0.80,
+                "Popularity": 0.15,
+                "Collaborative Filtering": 0.05,
+            }
         else:
             return {
-                "Collaborative Filtering": 0.65,
-                "Popularity": 0.20,
-                "Content-Based": 0.15,
+                "Content-Based": 0.70,
+                "Popularity": 0.15,
+                "Collaborative Filtering": 0.15,
             }
 
     def score_items(self, visitor_id):
@@ -308,6 +311,8 @@ class HybridRecommender:
 
         scores = self.score_items(visitor_id)
         return heapq.nlargest(k, scores, key=scores.get)
+
+
 
 class LTRHybridRecommender:
     """LightGBM LambdaMART reranker using the base models' ranking scores."""
@@ -460,15 +465,16 @@ class LTRHybridRecommender:
         self.popular_items = self.recommenders["Popularity"].popular_items
         return self
 
-    def recommend(self, visitor_id, k=10):
-        seen = self.seen.get(int(visitor_id), set())
+    def recommend(self, visitor_id, k=10, exclude_seen=False):
+        seen = self.seen.get(int(visitor_id), set()) if exclude_seen else set()
         if not self.is_trained:
             return [
                 item for item in self.popular_items if item not in seen
             ][:k]
 
         candidates, by_model = self._make_candidates(int(visitor_id))
-        candidates = [item for item in candidates if item not in seen]
+        if exclude_seen:
+            candidates = [item for item in candidates if item not in seen]
         if not candidates:
             return [
                 item for item in self.popular_items if item not in seen

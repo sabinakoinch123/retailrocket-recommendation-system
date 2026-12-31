@@ -1,0 +1,15 @@
+{
+  "cold": {
+    "Popularity": 1.0
+  },
+  "sparse": {
+    "Content-Based": 1.0,
+    "Popularity": 0.0,
+    "Collaborative Filtering": 0.0
+  },
+  "regular": {
+    "Content-Based": 0.9,
+    "Popularity": 0.0,
+    "Collaborative Filtering": 0.1
+  }
+}

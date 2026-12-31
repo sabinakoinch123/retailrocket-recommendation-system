@@ -1,7 +1,7 @@
 from pathlib import Path
 import sys
 import time
-import joblib
+import dill
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -87,11 +87,11 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-MODEL_PATH = ROOT / "models" / "trained_models.pkl"
+MODEL_PATH = ROOT / "models" / "all_5_final_models.pkl"
 REPORT_DIR = ROOT / "reports"
 CATEGORY_PATH = REPORT_DIR / "item_categories.csv"
-PRODUCT_MAP_PATH = ROOT / "product_mapping.csv"
-CUSTOMER_MAP_PATH = ROOT / "customer_mapping.csv"
+PRODUCT_MAP_PATH = ROOT / "data" / "processed" / "product_mapping.csv"
+CUSTOMER_MAP_PATH = ROOT / "data" / "processed" / "customer_mapping.csv"
 
 MODEL_META = {
     "Popularity": {
@@ -122,33 +122,29 @@ def load_engine():
     if not MODEL_PATH.exists():
         raise FileNotFoundError(f"Missing trained models file: {MODEL_PATH}")
 
-    models = joblib.load(MODEL_PATH)
+    with open(MODEL_PATH, "rb") as _f:
+        models = dill.load(_f)
 
     cb = models.get("Content-Based")
-    if cb is not None and hasattr(cb, "item_vectors") and cb.item_vectors:
-        item_ids_arr = np.array(list(cb.item_vectors.keys()), dtype=np.int64)
-        emb_matrix = np.vstack([cb.item_vectors[i] for i in item_ids_arr]).astype(np.float32)
-        cat_to_items = {}
-        for item_id, cat_id in cb.item_category.items():
-            cat_to_items.setdefault(int(cat_id), []).append(int(item_id))
-
-        def fast_score_items(visitor_id):
+    if cb is not None and hasattr(cb, "tfidf_matrix") and cb.tfidf_matrix is not None:
+        def ultra_fast_score_items(visitor_id):
             visitor_id = int(visitor_id)
             history = cb.user_history.get(visitor_id, [])
             if not history:
                 return cb.popularity_model.score_items(visitor_id)
-            history_vectors = [cb.item_vectors[i] for i in history if i in cb.item_vectors]
-            semantic_scores = {}
-            if history_vectors:
-                u_vec = np.mean(history_vectors, axis=0).astype(np.float32)
-                norm = np.linalg.norm(u_vec)
-                if norm > 0:
-                    u_vec /= norm
-                    dots = emb_matrix @ u_vec
-                    lo, hi = float(dots.min()), float(dots.max())
-                    scaled = np.ones_like(dots) if hi == lo else (dots - lo) / (hi - lo)
-                    semantic_scores = dict(zip(item_ids_arr.tolist(), scaled.tolist()))
-
+            tfidf_scores = {}
+            if len(cb.row_to_item) > 0:
+                hist_rows = [cb.item_to_row[int(it)] for it in history if int(it) in cb.item_to_row]
+                if hist_rows:
+                    u_vec = np.asarray(cb.tfidf_matrix[hist_rows].mean(axis=0), dtype=np.float32)
+                    norm = np.linalg.norm(u_vec)
+                    if norm > 0:
+                        u_vec /= norm
+                        dots = (cb.tfidf_matrix @ u_vec.T).ravel()
+                        lo, hi = float(dots.min()), float(dots.max())
+                        scaled = np.ones_like(dots) if hi == lo else (dots - lo) / (hi - lo)
+                        top_k = np.argpartition(-scaled, min(500, len(scaled) - 1))[:500]
+                        tfidf_scores = dict(zip(cb.row_to_item[top_k].tolist(), scaled[top_k].tolist()))
             cat_counts = {}
             for item in history:
                 cat = cb.item_category.get(int(item))
@@ -159,18 +155,16 @@ def load_engine():
                 max_c = max(cat_counts.values())
                 for cat, cnt in cat_counts.items():
                     val = cnt / max_c
-                    for it in cat_to_items.get(cat, []):
+                    for it in cb.cat_to_items.get(cat, [])[:500]:
                         cat_scores[it] = val
                 cat_scores = recommenders.normalize_scores(cat_scores)
-
-            if semantic_scores and cat_scores:
-                combined = {it: 0.8 * s for it, s in semantic_scores.items()}
+            if tfidf_scores and cat_scores:
+                combined = {it: 0.8 * s for it, s in tfidf_scores.items()}
                 for it, c in cat_scores.items():
                     combined[it] = combined.get(it, 0.0) + 0.2 * c
                 return combined
-            return semantic_scores or cat_scores or cb.popularity_model.score_items(visitor_id)
-
-        cb.score_items = fast_score_items
+            return tfidf_scores or cat_scores or cb.popularity_model.score_items(visitor_id)
+        cb.score_items = ultra_fast_score_items
 
     train_users = set(cb.user_history.keys()) if cb is not None else set()
     events_files = list((ROOT / "data").rglob("events*.csv"))
@@ -194,8 +188,8 @@ def load_engine():
         pm_df = pd.read_csv(PRODUCT_MAP_PATH)
         for row in pm_df.itertuples(index=False):
             product_map[int(row.itemid)] = {
-                "name": row.item_name,
-                "synthetic_category": row.item_category,
+                "name": row.item_description,
+                "synthetic_category": f"Category {int(row.categoryid)}" if pd.notna(row.categoryid) else "General",
             }
 
     customer_map = {}
@@ -515,20 +509,20 @@ with tab_sim:
 with tab_eval:
     st.markdown("#### Offline Evaluation Benchmarks (Held-Out Test Set)")
     bench_tabs = st.tabs([
-        "Overall vs. Warm Users",
-        "Overall Test Metrics",
-        "Graded NDCG@10",
-        "Cold-Start Segments",
-        "Long-Tail & Popularity Bias",
-        "LTR Tuning",
+        "Overall Test Metrics (TF-IDF)",
+        "Warm Returning Users (TF-IDF)",
+        "Cold-Start Users (TF-IDF)",
+        "Activity Tier Segments",
+        "Hybrid Weight Tuning",
+        "LTR Hyperparameter Tuning",
     ])
     report_files = [
-        "overall_vs_warm_comparison.csv",
-        "evaluation_metrics.csv",
-        "graded_ndcg_metrics.csv",
+        "test_metrics_tfidf.csv",
+        "test_metrics_warm_users_tfidf.csv",
+        "test_metrics_cold_users_tfidf.csv",
         "cold_start_results.csv",
-        "long_tail_analysis.csv",
-        "ltr_tuning_results.csv",
+        "hybrid_tuning_table.csv",
+        "ltr_tuning_table.csv",
     ]
     for b_tab, fname in zip(bench_tabs, report_files):
         with b_tab:

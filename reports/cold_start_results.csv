@@ -1,16 +1,16 @@
-,User group,Model,Users,Mean NDCG@K
-0,New user (0 train events),Popularity,150,0.0
-1,New user (0 train events),Content-Based,150,0.0
-2,New user (0 train events),Collaborative Filtering,150,0.0
-3,New user (0 train events),Weighted Hybrid,150,0.0
-4,New user (0 train events),Learning-to-Rank,150,0.0
-5,Low history (1-5),Popularity,150,0.002103099178571525
-6,Low history (1-5),Content-Based,150,0.004682117893468469
-7,Low history (1-5),Collaborative Filtering,150,0.0
-8,Low history (1-5),Weighted Hybrid,150,0.004682117893468469
-9,Low history (1-5),Learning-to-Rank,150,0.001362549317256574
-10,Established (6+),Popularity,150,0.0019270988421192525
-11,Established (6+),Content-Based,150,0.0031285248401517096
-12,Established (6+),Collaborative Filtering,150,0.0013674444488529572
-13,Established (6+),Weighted Hybrid,150,0.00386216406114531
-14,Established (6+),Learning-to-Rank,150,0.002321601700091006
+User group,Model,Mean NDCG@K,Evaluated users
+Established (6+),Popularity,0.008,250
+Established (6+),Content-Based,0.0076260893198033435,250
+Established (6+),Collaborative Filtering,0.005787149063387618,250
+Established (6+),Weighted Hybrid,0.0076260893198033435,250
+Established (6+),Learning-to-Rank,0.005554582877726992,250
+Low history (1-5),Popularity,0.00045138056539574105,250
+Low history (1-5),Content-Based,0.010373829366256578,250
+Low history (1-5),Collaborative Filtering,0.0,250
+Low history (1-5),Weighted Hybrid,0.010373829366256578,250
+Low history (1-5),Learning-to-Rank,0.0039485477627179185,250
+New user (0 train events),Popularity,0.0030560395656269055,250
+New user (0 train events),Content-Based,0.0030560395656269055,250
+New user (0 train events),Collaborative Filtering,0.0030560395656269055,250
+New user (0 train events),Weighted Hybrid,0.0030560395656269055,250
+New user (0 train events),Learning-to-Rank,0.0,250

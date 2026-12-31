@@ -1,18 +1,16 @@
+# Virtual environments & caches
 .venv*/
 venv/
 __pycache__/
-*.py[cod]
 .ipynb_checkpoints/
 .DS_Store
 streamlit.log
-*.pkl
-*.joblib
-*.parquet
-models/
 cache/
+
+# Large model artifacts & raw/processed datasets (>100 MB GitHub limit)
+models/*.pkl
+models/*.joblib
 data/
-processed_data/
-.env
-*.key
-.agents/
-.claude/
+*.parquet
+reports/item_categories.csv
+reports/trained_models.pkl

@@ -5,6 +5,8 @@ import numpy as np
 import pandas as pd
 from scipy.sparse import csr_matrix
 from sklearn.decomposition import TruncatedSVD
+from sklearn.feature_extraction.text import TfidfVectorizer
+
 
 EVENT_WEIGHTS = {"view": 1.0, "addtocart": 3.0, "transaction": 5.0}
 
@@ -72,16 +74,23 @@ class PopularityRecommender:
 
 class ContentBasedRecommender:
     """
-    Recommend semantically similar products using OpenAI embeddings.
-    The item_embeddings argument is a dictionary: item ID -> embedding vector.
+    Recommend similar products using TF-IDF over item property-value tokens
+    blended with category affinity.
     """
+
+    def __init__(self, max_features=50000, min_df=2, sublinear_tf=True):
+        self.max_features = max_features
+        self.min_df = min_df
+        self.sublinear_tf = sublinear_tf
 
     def fit(
         self,
         train_events,
-        item_embeddings=None,
+        item_properties=None,
+        train_end=None,
         item_category=None,
         popularity_model=None,
+        item_embeddings=None,
     ):
         self.popularity_model = popularity_model or PopularityRecommender().fit(
             train_events
@@ -103,24 +112,44 @@ class ContentBasedRecommender:
         for item_id, cat_id in self.item_category.items():
             self.cat_to_items[cat_id].append(item_id)
 
-        item_embeddings = item_embeddings or {}
-        self.item_vectors = {}
-        for item, vector in item_embeddings.items():
-            vector = np.asarray(vector, dtype=np.float32)
-            norm = np.linalg.norm(vector)
-            if norm > 0:
-                self.item_vectors[int(item)] = vector / norm
+        self.tfidf_matrix = None
+        self.item_to_row = {}
+        self.row_to_item = np.array([], dtype=np.int64)
 
-        if self.item_vectors:
-            self.item_ids_arr = np.array(list(self.item_vectors.keys()), dtype=np.int64)
-            self.emb_matrix = np.vstack(
-                [self.item_vectors[i] for i in self.item_ids_arr]
-            ).astype(np.float32)
-            self.embedding_size = self.emb_matrix.shape[1]
-        else:
-            self.item_ids_arr = np.array([], dtype=np.int64)
-            self.emb_matrix = np.empty((0, 0), dtype=np.float32)
-            self.embedding_size = 0
+        if item_properties is not None and not item_properties.empty:
+            props = item_properties.copy()
+            cutoff = train_end or pd.to_datetime(
+                train_events["timestamp"], utc=True, errors="coerce"
+            ).max()
+            if pd.notna(cutoff):
+                props["timestamp"] = pd.to_datetime(
+                    props["timestamp"], utc=True, errors="coerce"
+                )
+                props = props[props["timestamp"] <= cutoff]
+
+            props = props.sort_values("timestamp").drop_duplicates(
+                ["itemid", "property"], keep="last"
+            )
+            props["token"] = (
+                "p_" + props["property"].astype(str).str.strip()
+                + "_v_" + props["value"].astype(str).str.strip().str.replace(r"\s+", "_", regex=True)
+            )
+
+            item_docs = props.groupby("itemid")["token"].apply(" ".join)
+            self.row_to_item = item_docs.index.to_numpy(dtype=np.int64)
+            self.item_to_row = {
+                int(item): idx for idx, item in enumerate(self.row_to_item)
+            }
+
+            self.vectorizer = TfidfVectorizer(
+                max_features=self.max_features,
+                min_df=self.min_df,
+                sublinear_tf=self.sublinear_tf,
+                token_pattern=r"\S+",
+                dtype=np.float32,
+            )
+            self.tfidf_matrix = self.vectorizer.fit_transform(item_docs.values)
+
         return self
 
     def score_items(self, visitor_id):
@@ -129,26 +158,30 @@ class ContentBasedRecommender:
         if not history:
             return self.popularity_model.score_items(visitor_id)
 
-        history_vectors = [
-            self.item_vectors[item]
-            for item in history
-            if item in self.item_vectors
-        ]
-
-        semantic_scores = {}
-        if history_vectors and len(self.item_ids_arr) > 0:
-            user_vector = np.mean(history_vectors, axis=0).astype(np.float32)
-            norm = np.linalg.norm(user_vector)
-            if norm > 0:
-                user_vector /= norm
-                raw_dots = self.emb_matrix @ user_vector
-                lo, hi = float(raw_dots.min()), float(raw_dots.max())
-                scaled = (
-                    np.ones_like(raw_dots)
-                    if hi == lo
-                    else (raw_dots - lo) / (hi - lo)
+        tfidf_scores = {}
+        if self.tfidf_matrix is not None and len(self.row_to_item) > 0:
+            hist_rows = [
+                self.item_to_row[int(it)]
+                for it in history
+                if int(it) in self.item_to_row
+            ]
+            if hist_rows:
+                user_vector = np.asarray(
+                    self.tfidf_matrix[hist_rows].mean(axis=0), dtype=np.float32
                 )
-                semantic_scores = dict(zip(self.item_ids_arr.tolist(), scaled.tolist()))
+                norm = np.linalg.norm(user_vector)
+                if norm > 0:
+                    user_vector /= norm
+                    raw_dots = (self.tfidf_matrix @ user_vector.T).ravel()
+                    lo, hi = float(raw_dots.min()), float(raw_dots.max())
+                    scaled = (
+                        np.ones_like(raw_dots)
+                        if hi == lo
+                        else (raw_dots - lo) / (hi - lo)
+                    )
+                    tfidf_scores = dict(
+                        zip(self.row_to_item.tolist(), scaled.tolist())
+                    )
 
         category_counts = defaultdict(float)
         for item in history:
@@ -165,13 +198,13 @@ class ContentBasedRecommender:
                     category_scores[it] = val
             category_scores = normalize_scores(category_scores)
 
-        if semantic_scores and category_scores:
-            combined_scores = {it: 0.8 * s for it, s in semantic_scores.items()}
+        if tfidf_scores and category_scores:
+            combined_scores = {it: 0.8 * s for it, s in tfidf_scores.items()}
             for it, c in category_scores.items():
                 combined_scores[it] = combined_scores.get(it, 0.0) + 0.2 * c
             return combined_scores
         return (
-            semantic_scores
+            tfidf_scores
             or category_scores
             or self.popularity_model.score_items(visitor_id)
         )
@@ -181,6 +214,8 @@ class ContentBasedRecommender:
         scores = self.score_items(visitor_id)
         ranked = sorted(scores, key=scores.get, reverse=True)
         return [item for item in ranked if item not in seen][:k]
+
+
 
 class CollaborativeFilteringRecommender:
     """SVD-based collaborative filtering on the weighted visitor-item matrix."""
@@ -245,10 +280,25 @@ class CollaborativeFilteringRecommender:
 class HybridRecommender:
     """History-aware Reciprocal Rank Fusion hybrid over base recommenders."""
 
-    def __init__(self, models, weights):
+    DEFAULT_TIER_WEIGHTS = {
+        "cold": {"Popularity": 1.0},
+        "sparse": {
+            "Content-Based": 0.80,
+            "Popularity": 0.15,
+            "Collaborative Filtering": 0.05,
+        },
+        "regular": {
+            "Content-Based": 0.70,
+            "Popularity": 0.15,
+            "Collaborative Filtering": 0.15,
+        },
+    }
+
+    def __init__(self, models, weights=None, tier_weights=None):
         self.models = models
+        self.tier_weights = tier_weights or self.DEFAULT_TIER_WEIGHTS
         valid_weights = {
-            name: max(0.0, float(weights.get(name, 0.0)))
+            name: max(0.0, float((weights or {}).get(name, 0.0)))
             for name in models
         }
         total = sum(valid_weights.values())
@@ -267,21 +317,13 @@ class HybridRecommender:
         return self
 
     def _get_dynamic_weights(self, history_len):
-        """Route weights by user activity tier based on empirical sparsity."""
+        """Route weights by user activity tier."""
         if history_len == 0:
-            return {"Popularity": 1.0}
+            return self.tier_weights["cold"]
         elif history_len <= 5:
-            return {
-                "Content-Based": 0.80,
-                "Popularity": 0.15,
-                "Collaborative Filtering": 0.05,
-            }
+            return self.tier_weights["sparse"]
         else:
-            return {
-                "Content-Based": 0.70,
-                "Popularity": 0.15,
-                "Collaborative Filtering": 0.15,
-            }
+            return self.tier_weights["regular"]
 
     def score_items(self, visitor_id):
         visitor_id = int(visitor_id)
@@ -313,9 +355,8 @@ class HybridRecommender:
         return heapq.nlargest(k, scores, key=scores.get)
 
 
-
 class LTRHybridRecommender:
-    """LightGBM LambdaMART reranker using the base models' ranking scores."""
+    """LightGBM LambdaMART reranker using the base models' TF-IDF & CF ranking scores."""
 
     def __init__(
         self, recommenders=None, candidate_pool_size=30,
@@ -325,8 +366,8 @@ class LTRHybridRecommender:
 
         self.recommenders = recommenders or {
             "Popularity": PopularityRecommender(),
-            "Content": ContentBasedRecommender(),
-            "Collaborative": CollaborativeFilteringRecommender(),
+            "Content-Based": ContentBasedRecommender(),
+            "Collaborative Filtering": CollaborativeFilteringRecommender(),
         }
         self.candidate_pool_size = candidate_pool_size
         self.max_train_users = max_train_users
@@ -354,12 +395,18 @@ class LTRHybridRecommender:
             for char in str(name)
         ).strip("_")
 
-    def _fit_base_models(self, events, item_embeddings, item_category):
+    def _fit_base_models(
+        self, events, item_properties=None, train_end=None, item_category=None
+    ):
+        cutoff = train_end or pd.to_datetime(
+            events["timestamp"], utc=True, errors="coerce"
+        ).max()
         for name, model in self.recommenders.items():
             if isinstance(model, ContentBasedRecommender):
                 model.fit(
                     events,
-                    item_embeddings=item_embeddings,
+                    item_properties=item_properties,
+                    train_end=cutoff,
                     item_category=item_category,
                     popularity_model=self.recommenders.get("Popularity"),
                 )
@@ -375,28 +422,19 @@ class LTRHybridRecommender:
             candidates.update(int(item) for item in recs)
         return sorted(candidates), by_model
 
-    
-    
     def _make_features(self, visitor_id, candidates, by_model=None):
         rows = []
-
-        # Get actual scores from each base model
         score_maps = {}
 
         for name, model in self.recommenders.items():
             scores = model.score_items(visitor_id)
             score_maps[name] = normalize_scores(scores)
- 
-        # Build features for every candidate item
+
         for item in candidates:
             row = {"itemid": int(item)}
-
             for name in self.recommenders:
                 column = self._safe_name(name) + "_rank_score"
-
-                # Use the actual model score, not recommendation position
                 row[column] = score_maps[name].get(int(item), 0.0)
-
             rows.append(row)
 
         return pd.DataFrame(
@@ -405,7 +443,12 @@ class LTRHybridRecommender:
         )
 
     def fit(
-        self, train_events, item_embeddings=None, item_category=None
+        self,
+        train_events,
+        item_properties=None,
+        train_end=None,
+        item_category=None,
+        item_embeddings=None,
     ):
         data = train_events.sort_values("timestamp").reset_index(drop=True)
         if len(data) < 20:
@@ -414,9 +457,14 @@ class LTRHybridRecommender:
         split = int(len(data) * 0.80)
         early = data.iloc[:split].copy()
         later = data.iloc[split:].copy()
+        early_end = pd.to_datetime(early["timestamp"], utc=True, errors="coerce").max()
 
-        # Candidate models see only the earlier part of the training period.
-        self._fit_base_models(early, item_embeddings, item_category)
+        self._fit_base_models(
+            early,
+            item_properties=item_properties,
+            train_end=early_end,
+            item_category=item_category,
+        )
         future_items = later.groupby("visitorid")["itemid"].apply(set)
 
         users = list(future_items.index)
@@ -446,8 +494,17 @@ class LTRHybridRecommender:
             y_parts.append(labels)
             groups.append(len(features))
 
+        full_end = train_end or pd.to_datetime(
+            data["timestamp"], utc=True, errors="coerce"
+        ).max()
+
         if not x_parts:
-            self._fit_base_models(data, item_embeddings, item_category)
+            self._fit_base_models(
+                data,
+                item_properties=item_properties,
+                train_end=full_end,
+                item_category=item_category,
+            )
             self.seen = data.groupby("visitorid")["itemid"].apply(set).to_dict()
             self.popular_items = self.recommenders["Popularity"].popular_items
             self.is_trained = False
@@ -459,8 +516,12 @@ class LTRHybridRecommender:
         self.ranker.fit(x_train, y_train, group=groups)
         self.is_trained = True
 
-        # Refit base recommenders on the full training period for inference.
-        self._fit_base_models(data, item_embeddings, item_category)
+        self._fit_base_models(
+            data,
+            item_properties=item_properties,
+            train_end=full_end,
+            item_category=item_category,
+        )
         self.seen = data.groupby("visitorid")["itemid"].apply(set).to_dict()
         self.popular_items = self.recommenders["Popularity"].popular_items
         return self

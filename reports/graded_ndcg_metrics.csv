@@ -1,6 +1,0 @@
-Model,Graded NDCG@K,Evaluated users
-Popularity,0.006984565739436487,500
-Content-Based,0.006984565739436487,500
-Collaborative Filtering,0.006984565739436487,500
-Weighted Hybrid,0.006984565739436487,500
-Learning-to-Rank,0.0028613531161467863,500

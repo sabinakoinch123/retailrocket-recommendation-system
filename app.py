@@ -96,23 +96,23 @@ CUSTOMER_MAP_PATH = ROOT / "data" / "processed" / "customer_mapping.csv"
 MODEL_META = {
     "Popularity": {
         "badge": "Baseline • Global Prior",
-        "desc": "Weighted interaction popularity (View=1, Add-to-Cart=3, Transaction=5). Ultra-fast cold-start fallback.",
+        "desc": "Time-decayed weighted interaction popularity (View=1, Add-to-Cart=3, Transaction=5). Ultra-fast cold-start fallback (13.0 ms).",
     },
     "Content-Based": {
-        "badge": "Semantic AI • OpenAI 1536-d",
-        "desc": "80% OpenAI text-embedding cosine similarity + 20% category affinity. Best accuracy & 96x warm coverage.",
+        "badge": "Feature Similarity • TF-IDF 5,000-d",
+        "desc": "80% L2-normalized TF-IDF attribute cosine similarity + 20% category affinity. Best warm accuracy (14x lift) & 17x coverage.",
     },
     "Collaborative Filtering": {
         "badge": "Matrix Factorization • TruncatedSVD",
-        "desc": "Latent visitor-item behavioral decomposition capturing co-occurrence patterns across shoppers.",
+        "desc": "Latent visitor-item behavioral decomposition (20 components) capturing co-occurrence patterns across returning shoppers.",
     },
     "Weighted Hybrid": {
-        "badge": "Ensemble • Tuned Linear Blend",
-        "desc": "Validation-optimized score fusion (80% Collaborative Filtering, 10% Content-Based, 10% Popularity).",
+        "badge": "Proposed • Tier-Aware RRF Hybrid",
+        "desc": "Reciprocal Rank Fusion + Dynamic Tier Routing (Cold: Pop=1.0, Sparse 1-4: CB=1.0, Regular 5+: CB=0.9 + CF=0.1) in 15.95 ms.",
     },
     "Learning-to-Rank": {
-        "badge": "ML Ranker • LightGBM LambdaMART",
-        "desc": "Gradient-boosted decision trees combining behavioral, semantic, popularity, and category features.",
+        "badge": "ML Ranker • LightGBM",
+        "desc": "Supervised gradient-boosted trees (100 trees, num_leaves=7) reranking 30 candidates across behavioral, content, and popularity features.",
     },
 }
 

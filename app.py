@@ -231,7 +231,7 @@ st.markdown(
 
 # Executive KPI Strip
 m1, m2, m3, m4 = st.columns(4)
-m1.metric("Indexed Catalog", "417,053 SKUs", "OpenAI text-embedding-3-small")
+m1.metric("Indexed Catalog", "417,053 SKUs", "L2-Normalized TF-IDF (5,000-d)")
 m2.metric("Training Events", "1.93M Interactions", "70 / 15 / 15 Temporal Split")
 m3.metric("Warm Coverage Lift", "+96x vs. Baseline", "Content-Based Filtering")
 m4.metric("Established User Lift", "+62% NDCG@10", "Users with 6+ Interactions")
